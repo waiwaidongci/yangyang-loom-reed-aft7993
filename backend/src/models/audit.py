@@ -14,3 +14,12 @@ def recent(conn, size):
         FROM audit_events a LEFT JOIN users u ON u.id=a.actor_id
         ORDER BY a.id DESC LIMIT %s""", (size,),
     ).fetchall()
+
+
+def history(conn, resource, limit=50):
+    return conn.execute(
+        """SELECT a.id, a.action, a.resource, a.details, a.created_at, u.username AS actor
+        FROM audit_events a LEFT JOIN users u ON u.id=a.actor_id
+        WHERE a.resource=%s ORDER BY a.id ASC LIMIT %s""",
+        (str(resource), limit),
+    ).fetchall()

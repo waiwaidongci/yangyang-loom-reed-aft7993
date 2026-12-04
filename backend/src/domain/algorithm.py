@@ -6,6 +6,7 @@ from sklearn.model_selection import train_test_split
 from sklearn.preprocessing import StandardScaler
 
 from src.domain.numeric import matrix, number
+from src.domain.contract import RULE
 
 
 INPUTS = ("density_teeth_cm", "abrasive_yarn_pct", "beatups_per_minute")
@@ -69,6 +70,22 @@ def evaluate(rows, params):
     test_times, test_events = outcome(test)
     test_loss = negative_likelihood(coefficients, predictors(test, scaler), test_times, test_events)[0]
     base_loss = negative_likelihood(base, np.ones((len(test), 1)), test_times, test_events)[0]
+    gain = base_loss - test_loss
+    # Frozen record of the approved model and the original stratified holdout so
+    # late/corrected patrol records can be rescored against exactly that sample.
+    governance = {
+        "seed": SEED,
+        "threshold": RULE["threshold"],
+        "holdout_ids": [row["id"] for row in test],
+        "train_ids": [row["id"] for row in train],
+        "scaler_mean": scaler.mean_.tolist(),
+        "scaler_scale": scaler.scale_.tolist(),
+        "coefficients": np.asarray(coefficients).tolist(),
+        "baseline_coefficients": np.asarray(base).tolist(),
+        "observed_gain": number(gain),
+        "holdout_censored_nll": number(test_loss),
+        "holdout_baseline_nll": number(base_loss),
+    }
 
     if active:
         scaler = fit_scaler(historical)
@@ -96,10 +113,11 @@ def evaluate(rows, params):
             "review": out_of_range,
         })
     return {
-        "metrics": {"holdout_censored_nll_gain": number(base_loss - test_loss),
+        "metrics": {"holdout_censored_nll_gain": number(gain),
                     "holdout_censored_nll": number(test_loss), "holdout_baseline_nll": number(base_loss)},
         "diagnostics": {"right_censored_holdout_rows": int(np.sum(test_events == 0)), "holdout_rows": len(test),
                         "forecast_hours": params.forecast_hours, "weibull_shape": number(shape),
                         "release_source": "active" if active else "censored-holdout-replay"},
+        "governance": governance,
         "records": records,
     }

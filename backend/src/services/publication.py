@@ -5,10 +5,10 @@ import io
 
 from src.database import pool
 from src.domain import handoff
-from src.domain.contract import RESOURCE
+from src.domain.contract import RESOURCE, RULE
 from src.enums import RunState, Verdict
 from src.errors import Problem
-from src.models import audit, runs
+from src.models import audit, credentials as credential_models, runs
 
 
 def decide(run_id, actor_id, decision):
@@ -25,6 +25,14 @@ def decide(run_id, actor_id, decision):
             raise Problem(409, "gate_not_met", "The reported value did not meet the handoff rule.")
         runs.save_review(conn, run_id, actor_id, decision)
         audit.record(conn, actor_id, "review.finalized", run_id, {"verdict": decision.verdict.value})
+        if decision.verdict == Verdict.APPROVE and run["report"].get("governance"):
+            credential_models.upsert_version(
+                conn, run, run["report"]["governance"], RULE["threshold"],
+            )
+            audit.record(conn, actor_id, "credential.version_opened", run_id, {
+                "threshold": RULE["threshold"],
+                "holdout_rows": len(run["report"]["governance"].get("holdout_ids", [])),
+            })
         return runs.fetch_review(conn, run_id)
 
 

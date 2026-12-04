@@ -55,6 +55,24 @@ Weibull AFT 用标准化测量估计对数尺度和一个全局形状参数。�
 
 审批后 `capacity` 是可用复测台位数。班长按条件概率、计划开机倒计时和编号排序领取，交接按织机分组计数、剩余排程和待建立基准数据的钢筘。容量为零仍返回所有待办编号。
 
+### 续用凭据与巡查补证交接（Solo-BingwuYear-11）
+
+钢筘毛刺只在巡查时查验：同一钢筘按巡查时数排序，寿命时段取「上次无刺巡查时数 → 初见毛刺巡查时数」之差；始终无刺的钢筘以末次无刺巡查右删失。巡查批次（`POST /api/reed-inspection-records`，别名 `/api/reed-patrol-records`、`/api/reed-patrols`、`/api/patrol-records`、`/api/patrols`、`/api/inspection-records`、`/api/inspections`）以 `{name, kind, records[]}` 入账，`kind` 为 `patrol`/`supplement`/`correction`；`POST /api/supplementary-evidence` 是强制 `supplement` 的补证入口。每条记录接受 `reed_id`（或 `reed`/`id`）、`hours`（或 `run_hours`/`inspected_hours` 等）、`burr_found`（或 `burr`/`has_burr`）等别名，批次返回每筘时段与中位时段摘要，`GET /api/reed-inspection-records/{id}/intervals` 可回读。
+
+审核员批准运行时，系统把该模型冻结为「凭据模型版本」（`GET /api/credential-versions`、`/api/credential-versions/{run_id}`）：固定分层留出的 38 个样本编号、训练缩放器与系数、无特征基线系数。晚到/更正巡查记录入账时，对所有命中其原留出样本的获批版本，用**冻结模型**在更正后的原留出样本上重算 `holdout_censored_nll_gain`；低于 0.12 即把该版本置为 `halted` 并停发这版凭据（`POST /api/continuation-credentials` 对 halted 版本返回 409 `credential_version_halted`），同时把该版本下已发未签的凭据置为 `awaiting_recheck`。
+
+续用凭据按获批发布产物中该钢筘的 `conditional_median_hours_left`（条件剩余中位时数）开具，`scheduled_hours` 即原定时数并永久冻结在 `original_estimate` 中。开具入口：
+
+- `POST /api/continuation-credentials`（别名 `/api/reed-credentials`、`/api/usage-credentials`、`/api/credentials`、`/api/credential`），体为 `{run_id, reed_id}` 开单筘，或 `{run_id, reed_ids:[...]}` / `{run_id, all_reeds:true}` 批量；也可 `POST /api/runs/{run_id}/continuation-credentials`（或 `/api/runs/{run_id}/credentials`）。同 `(run_id, reed_id)` 重复开具返回原凭据。
+- 列表 `GET /api/continuation-credentials?state=&run_id=&reed_id=&limit=&offset=`，详情 `GET /api/continuation-credentials/{id}` 含时间线。
+
+签收与补证并发由数据库行锁与状态机保证顺序：
+
+1. **先签的照用**：凭据在补证入账前由审核员 `POST /api/continuation-credentials/{id}/sign`（评审员角色；另有 `/sign-off`、`/accept`、`PUT /sign`、`PUT|POST /review` 别名）签收，依据为 `original_estimate`，状态 `signed`、`signing_basis.basis="original"`；此后补证即使触发停发，也不改动已签凭据。
+2. **补证先入账就等复核**：凭据先进入 `awaiting_recheck`，直接按原估计签收返回 409 `recheck_required`。审核员换用在同批更正样本上重新跑通并获批的新模型，经 `POST /api/continuation-credentials/{id}/reestimate`（体 `{run_id}`）或在签收时带 `reestimate_run_id` 复估：新模型给出的剩余中位时数 `>= scheduled_hours` 才准签，`signing_basis.basis="reestimated"` 记录新运行、新门槛指标与数值；不足则凭据置 `returned` 并以 409 `credential_hours_insufficient` 退回，`POST /api/continuation-credentials/{id}/reopen` 可按新获批模型重开一张关联 `replacement_of` 的新凭据。
+
+原估计与签收依据均可回读：`GET /api/continuation-credentials/{id}/original-estimate` 与 `GET /api/continuation-credentials/{id}/signing-basis`，全部状态动作写入 `audit_events`（审核员经 `GET /api/audit` 读取），凭据详情的 `timeline` 也按资源回读。
+
 ## 观测与算法
 
 每行均需提供批次内唯一的 `id`。范围、参数默认值和错误由 `/api/workflow` 与 API 共同约束。

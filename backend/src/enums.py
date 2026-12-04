@@ -17,3 +17,10 @@ class RunState(StrEnum):
 class Verdict(StrEnum):
     APPROVE = "approve"
     REJECT = "reject"
+
+
+class CredentialState(StrEnum):
+    ISSUED = "issued"
+    AWAITING_RECHECK = "awaiting_recheck"
+    SIGNED = "signed"
+    RETURNED = "returned"
